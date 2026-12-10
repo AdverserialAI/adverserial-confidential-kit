@@ -161,6 +161,27 @@ class CacheSaltTests(Base):
         self.assertEqual(run.sessions[0].calls[0]["cache_salt"], "A" * 32)
 
 
+class OutputLimitTests(Base):
+    MESSAGES = [{"role": "user", "content": "hello"}]
+
+    def reserved_and_forwarded(self, payload):
+        run = self.run_completion(payload, proofs=[proof()], outcomes=[{"result": {"id": "ok"}}])
+        self.assertIsNone(run.error)
+        return run.entitlement.call_args.args[3], run.sessions[0].calls[0]["max_tokens"]
+
+    def test_a_client_that_names_no_limit_gets_the_gateway_ceiling(self):
+        # Kimi Code sends no limit. 4096 tokens ended a reasoning reply before any answer.
+        ceiling = self.dispatcher.config.max_output_tokens
+        self.assertGreaterEqual(ceiling, 65536)
+        self.assertEqual(self.reserved_and_forwarded({"model": MODEL, "messages": self.MESSAGES}), (ceiling, ceiling))
+
+    def test_a_named_limit_is_kept_and_never_exceeds_the_ceiling(self):
+        ceiling = self.dispatcher.config.max_output_tokens
+        self.assertEqual(self.reserved_and_forwarded({"model": MODEL, "messages": self.MESSAGES, "max_tokens": 12}), (12, 12))
+        self.assertEqual(self.reserved_and_forwarded({"model": MODEL, "messages": self.MESSAGES, "max_completion_tokens": 700}), (700, 700))
+        self.assertEqual(self.reserved_and_forwarded({"model": MODEL, "messages": self.MESSAGES, "max_tokens": ceiling + 1}), (ceiling, ceiling))
+
+
 class RebootRecoveryTests(Base):
     PAYLOAD = {"model": MODEL, "messages": [{"role": "user", "content": "hello"}], "max_tokens": 12}
 
