@@ -176,7 +176,7 @@ export const verifyEndpoint = async (baseURL, options) => {
         if (asNonEmptyString(claims.verdict) !== 'verified') {
             throw new Error('The verifier did not accept the supplied hardware evidence.');
         }
-        if (asNonEmptyString(claims.model_id) !== options.expectedModelId) {
+        const attestedModels = Array.isArray(claims.attested_models) ? claims.attested_models.filter((m) => typeof m === 'string' && m.length > 0) : []; if (asNonEmptyString(claims.model_id) !== options.expectedModelId && !attestedModels.includes(options.expectedModelId)) {
             throw new Error('The receipt model does not match the selected model.');
         }
         if (asNonEmptyString(claims.endpoint) !== expectedEndpoint) {

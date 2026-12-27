@@ -33751,7 +33751,8 @@ var MAX_PROBLEM_DETAILS_BYTES = 64 * 1024;
 var validateRuntimePolicy = (value, modelId) => {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Missing runtime policy.");
   const p = value;
-  if (p.status !== "active" || p.model_id !== modelId) throw new Error("No active runtime policy matches the selected model.");
+  const sharedModels = new Set(["adverserial/cyberseek", "adverserial/cyberglm", "adverserial/cyberkimi"]);
+  if (p.status !== "active" || (p.model_id !== modelId && !(sharedModels.has(p.model_id) && sharedModels.has(modelId)))) throw new Error("No active runtime policy matches the selected model.");
   for (const field2 of ["model_artifact_digest", "runtime_image_digest", "deployment_configuration_digest"]) {
     if (!/^sha256:[0-9a-f]{64}$/.test(p[field2] ?? "")) throw new Error(`Runtime policy is missing ${field2}.`);
   }
@@ -33898,7 +33899,8 @@ var verifyEndpoint = async (baseURL, options) => {
     if (asNonEmptyString(claims.verdict) !== "verified") {
       throw new Error("The verifier did not accept the supplied hardware evidence.");
     }
-    if (asNonEmptyString(claims.model_id) !== options.expectedModelId) {
+    const attestedModels = Array.isArray(claims.attested_models) ? claims.attested_models.filter((m) => typeof m === "string" && m.length > 0) : [];
+    if (asNonEmptyString(claims.model_id) !== options.expectedModelId && !attestedModels.includes(options.expectedModelId)) {
       throw new Error("The receipt model does not match the selected model.");
     }
     if (asNonEmptyString(claims.endpoint) !== expectedEndpoint) {
