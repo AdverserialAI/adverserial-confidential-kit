@@ -17,7 +17,7 @@ import uuid
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from .config import Config, ConfigError, MAX_LOCAL_REQUEST_BYTES
+from .config import CANONICAL_MODEL_CATALOG, Config, ConfigError, MAX_LOCAL_REQUEST_BYTES
 from adverserial import VerificationError
 
 from .compat import anthropic_to_chat, chat_to_anthropic, chat_to_response, responses_to_chat
@@ -440,8 +440,23 @@ class Handler(BaseHTTPRequestHandler):
             self._sse({"type":"response.failed","response":{"id":rid,"object":"response","status":"failed","error":{"code":"confidential_gateway_error","message":str(exc)}}}, "response.failed")
 
     def do_GET(self):
-        if self.path == "/healthz":
-            return self._json(HTTPStatus.OK, {"status": "ok", "bind": "loopback"})
+        path = self.path.split("?", 1)[0]
+        if path in {"/healthz", "/health"}:
+            return self._json(
+                HTTPStatus.OK,
+                {"status": "ok", "bind": "loopback", "models": [m["id"] for m in CANONICAL_MODEL_CATALOG]},
+            )
+        if path in {"/v1/models", "/models"}:
+            return self._json(
+                HTTPStatus.OK,
+                {"object": "list", "data": list(CANONICAL_MODEL_CATALOG)},
+            )
+        if path.startswith("/v1/models/") or path.startswith("/models/"):
+            requested = path.split("/models/", 1)[1].strip().lower()
+            for entry in CANONICAL_MODEL_CATALOG:
+                if entry["id"] == requested:
+                    return self._json(HTTPStatus.OK, dict(entry))
+            return self._json(HTTPStatus.NOT_FOUND, {"error": {"message": f"Model not found: {requested}"}})
         return self._json(HTTPStatus.NOT_FOUND, {"error": {"message": "Not found"}})
 
     def do_POST(self):
@@ -449,7 +464,7 @@ class Handler(BaseHTTPRequestHandler):
         # Shape-only request log: method, path, and outcome — never content,
         # headers, or keys. This is the local debugging trail.
         log = getattr(self.server, "logger", None) or (lambda *a: print(*a, flush=True))
-        supported = path in {"/v1/chat/completions", "/v1/messages", "/v1/responses", "/responses"}
+        supported = path in {"/v1/chat/completions", "/v1/messages", "/v1/messages/count_tokens", "/v1/responses", "/responses"}
         log(f"[gateway] POST {path if supported else '[unsupported endpoint]'}")
         if not supported:
             return self._json(
@@ -461,6 +476,10 @@ class Handler(BaseHTTPRequestHandler):
             if not is_json_content_type(self.headers.get("content-type", "")):
                 raise ClientRequestError("Content-Type must be application/json")
             size = self._request_size()
+            if path == "/v1/messages/count_tokens":
+                body = self._read_body(size)
+                # Conservative local estimate so Claude Code token-counting probes never fail.
+                return self._json(HTTPStatus.OK, {"input_tokens": max(1, len(body) // 4)})
             auth = self.headers.get("authorization", "")
             api_key = auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else self.headers.get("x-api-key", "").strip()
             local_token = os.environ.get("ADVERSERIAL_LOCAL_GATEWAY_TOKEN", "")

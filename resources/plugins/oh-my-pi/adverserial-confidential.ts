@@ -16,7 +16,36 @@ import { Type } from '@oh-my-pi/pi-ai';
 import type { ExtensionAPI } from '@oh-my-pi/pi-coding-agent';
 
 const gatewayURL = () => process.env.ADVERSERIAL_GATEWAY_URL?.trim() || 'http://127.0.0.1:8787/v1';
-const modelID = () => process.env.ADVERSERIAL_MODEL?.trim() || 'adverserial/cyberseek';
+const modelID = () => process.env.ADVERSERIAL_MODEL?.trim() || 'adverserial/cyberglm';
+const CONFIDENTIAL_MODELS = [
+	{
+		id: 'adverserial/cyberglm',
+		name: 'CyberGLM — verified confidential runtime',
+		reasoning: true,
+		input: ['text'] as ['text'],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: 1_048_576,
+		maxTokens: 65_536
+	},
+	{
+		id: 'adverserial/cyberkimi',
+		name: 'CyberKimi — verified confidential runtime',
+		reasoning: true,
+		input: ['text'] as ['text'],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: 1_048_576,
+		maxTokens: 65_536
+	},
+	{
+		id: 'adverserial/cyberseek',
+		name: 'CyberSeek — verified confidential runtime',
+		reasoning: true,
+		input: ['text'] as ['text'],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: 1_048_576,
+		maxTokens: 65_536
+	}
+];
 const bundledVerifier = fileURLToPath(new URL('../adverserial-verify/bin/adverserial-verify.mjs', import.meta.url));
 
 type VerifierInvocation = { command: string; args: string[] } | { error: string };
@@ -123,15 +152,17 @@ export default async function (pi: ExtensionAPI) {
 		// customer credential in an extension or provider configuration.
 		apiKey: process.env.ADVERSERIAL_API_KEY || '',
 		api: 'openai-completions',
-		models: [{
-			id: modelID(),
-			name: 'CyberGLM — confidential gateway',
-			reasoning: true,
-			input: ['text'],
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-			contextWindow: 1_000_000,
-			maxTokens: 65_536
-		}]
+		models: CONFIDENTIAL_MODELS.some((entry) => entry.id === modelID())
+			? CONFIDENTIAL_MODELS
+			: [{
+				id: modelID(),
+				name: `${modelID()} — verified confidential runtime`,
+				reasoning: true,
+				input: ['text'],
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				contextWindow: 1_048_576,
+				maxTokens: 65_536
+			}, ...CONFIDENTIAL_MODELS]
 	});
 
 	pi.registerTool({

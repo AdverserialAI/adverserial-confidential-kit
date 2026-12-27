@@ -15,20 +15,24 @@ async function fixture(t) {
   t.after(()=>rm(home,{recursive:true,force:true}));
   return {home, env:{HOME:home,ACK_HOME:home,PATH:'',ACK_CLAUDE_BIN:process.execPath,ACK_HERMES_BIN:process.execPath,ACK_KIMI_BIN:process.execPath,ACK_ZCODE_BIN:process.execPath,ACK_DSH_BIN:process.execPath,ADVERSERIAL_GATEWAY_PORT:'8765'}};
 }
-test('Claude headless keeps its plugin and private status-line settings',async t=>{
+test('Claude headless keeps its plugin, 3-model picker, and private status-line settings',async t=>{
  const {env}=await fixture(t); const launch=await headlessCommand('claude',state(),env,'hello');
  assert.ok(launch.args.includes('--plugin-dir')); assert.ok(launch.args.includes('-p'));
  assert.equal(launch.env.ENABLE_TOOL_SEARCH, 'true');
+ assert.equal(launch.env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY, '1');
+ assert.equal(launch.env.CLAUDE_CODE_AUTO_MODE_SERVER, '0');
  const settings=JSON.parse(launch.args[launch.args.indexOf('--settings')+1]);
  assert.match(settings.statusLine.command,/adverserial-statusline.mjs/);
+ assert.equal(settings.modelPicker.replaceBuiltInOptions, true);
+ assert.deepEqual(settings.modelPicker.options.map((o)=>o.model), ['adverserial/cyberglm','adverserial/cyberkimi','adverserial/cyberseek']);
  assert.ok(!launch.args.join(' ').includes(state().apiKey));
 });
-test('fresh Kimi config has a root default and an environment credential; refresh preserves user settings',async t=>{
+test('fresh Kimi config has a root default for all 3 models and an environment credential; refresh preserves user settings',async t=>{
  const {home,env}=await fixture(t);env.KIMI_CODE_HOME=join(home,'kimi');
  await configureKimi(state(),env);const path=join(env.KIMI_CODE_HOME,'config.toml');
- let text=await readFile(path,'utf8');assert.match(text,/^default_model = "adverserial_confidential"/);
+ let text=await readFile(path,'utf8');assert.match(text,/^default_model = "adverserial_cyberseek"/);
  assert.match(text,/api_key_env = "ADVERSERIAL_API_KEY"/);assert.ok(!text.includes(state().apiKey));
- text=text.replace('default_model = "adverserial_confidential"','default_model = "my-existing-model"');await writeFile(path,text);
+ text=text.replace('default_model = "adverserial_cyberseek"','default_model = "my-existing-model"');await writeFile(path,text);
  await configureKimi(state(),env);text=await readFile(path,'utf8');assert.match(text,/^default_model = "my-existing-model"/);
  assert.equal(text.match(/BEGIN ADVERSERIAL/g).length,1);
 });
@@ -41,7 +45,10 @@ test('Kimi rewritten reserved aliases do not create duplicate tables or change u
   await configureKimi(state(),env);const text=await readFile(path,'utf8');const actual=parseToml(text);
   assert.equal(actual.default_model,'my-model');assert.deepEqual(actual.environments,unrelated.environments);
   assert.deepEqual(actual.providers.other,unrelated.providers.other);assert.deepEqual(actual.models.other,unrelated.models.other);
-  assert.equal(actual.models.adverserial_confidential.model,'adverserial/cyberseek');
+  assert.equal(actual.models.adverserial_cyberglm.model,'adverserial/cyberglm');
+  assert.equal(actual.models.adverserial_cyberkimi.model,'adverserial/cyberkimi');
+  assert.equal(actual.models.adverserial_cyberseek.model,'adverserial/cyberseek');
+  assert.equal(actual.models.adverserial_confidential, undefined);
   assert.equal(actual.providers.adverserial_confidential.base_url,'http://127.0.0.1:8765/v1');
   assert.ok(!text.includes(state().apiKey));
   // Windows reports ACL-managed files as 0o666; POSIX modes are not enforceable there.

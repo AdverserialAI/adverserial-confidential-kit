@@ -142,11 +142,20 @@ def canonical_model_id(model: str) -> str:
     normalized = model.strip().lower()
     if normalized in CANONICAL_MODELS:
         return normalized
-    if normalized in {"cyberseek", "cyberglm", "cyberkimi"} or normalized.startswith("claude-"):
-        if normalized in {"cyberglm", "cyberkimi"}:
-            raise ClientRequestError("CyberKimi and CyberGLM are available only on request.")
+    if normalized == "cyberglm":
+        return "adverserial/cyberglm"
+    if normalized == "cyberkimi":
+        return "adverserial/cyberkimi"
+    if normalized == "cyberseek":
         return "adverserial/cyberseek"
-    raise ClientRequestError("Use the canonical confidential model ID: adverserial/cyberseek. CyberKimi and CyberGLM are available only on request.")
+    if normalized.startswith("claude-"):
+        if "opus" in normalized or "fable" in normalized:
+            return "adverserial/cyberkimi"
+        return "adverserial/cyberglm"
+    raise ClientRequestError(
+        "Unknown model. Use one of the canonical confidential model IDs: "
+        "adverserial/cyberglm, adverserial/cyberkimi, adverserial/cyberseek."
+    )
 
 
 def requested_output_tokens(payload: Mapping[str, Any], default: int = 4096) -> int:

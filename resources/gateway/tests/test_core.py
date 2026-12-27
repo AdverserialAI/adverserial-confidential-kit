@@ -106,14 +106,20 @@ class CoreTests(unittest.TestCase):
         request = urllib.request.Request("https://billing.example/cc/entitlements")
         self.assertIsNone(redirect.redirect_request(request, None, 302, "Found", {}, "https://other.example/"))
 
-    def test_claude_child_model_aliases_resolve_to_canonical_cyberseek(self):
-        self.assertEqual(canonical_model_id("claude-haiku-4-5-20251001"), "adverserial/cyberseek")
-        self.assertEqual(canonical_model_id("claude-sonnet-4-6"), "adverserial/cyberseek")
+    def test_claude_child_model_aliases_and_short_names_resolve_to_canonical_models(self):
+        self.assertEqual(canonical_model_id("claude-haiku-4-5-20251001"), "adverserial/cyberglm")
+        self.assertEqual(canonical_model_id("claude-sonnet-4-6"), "adverserial/cyberglm")
+        self.assertEqual(canonical_model_id("claude-opus-4-6"), "adverserial/cyberkimi")
+        self.assertEqual(canonical_model_id("cyberglm"), "adverserial/cyberglm")
+        self.assertEqual(canonical_model_id("cyberkimi"), "adverserial/cyberkimi")
         self.assertEqual(canonical_model_id("cyberseek"), "adverserial/cyberseek")
+        self.assertEqual(canonical_model_id("Adverserial/CyberGLM"), "adverserial/cyberglm")
+        self.assertEqual(canonical_model_id("Adverserial/CyberKIMI"), "adverserial/cyberkimi")
+        self.assertEqual(canonical_model_id("Adverserial/CyberSEEK"), "adverserial/cyberseek")
 
-    def test_legacy_models_are_request_only(self):
-        for model in ("cyberglm", "cyberkimi", "lordx64/cyberglm", "lordx64/cyberkimi"):
-            with self.assertRaisesRegex(ClientRequestError, "available only on request"):
+    def test_legacy_models_are_rejected(self):
+        for model in ("lordx64/cyberglm", "lordx64/cyberkimi", "gpt-5"):
+            with self.assertRaisesRegex(ClientRequestError, "canonical confidential model IDs"):
                 canonical_model_id(model)
 
     def test_claude_alias_is_canonicalized_before_proof_entitlement_and_runtime(self):
@@ -124,9 +130,9 @@ class CoreTests(unittest.TestCase):
         ) as entitlement, patch("adverserial_gateway.core.VerifiedSession") as session:
             session.return_value.chat_completions.return_value = {"id": "ok"}
             self.dispatcher.completion("sk-" + "x" * 24, payload)
-        self.assertEqual(proof_for.call_args.args[0], "adverserial/cyberseek")
-        self.assertEqual(entitlement.call_args.args[1], "adverserial/cyberseek")
-        self.assertEqual(session.return_value.chat_completions.call_args.kwargs["model"], "adverserial/cyberseek")
+        self.assertEqual(proof_for.call_args.args[0], "adverserial/cyberglm")
+        self.assertEqual(entitlement.call_args.args[1], "adverserial/cyberglm")
+        self.assertEqual(session.return_value.chat_completions.call_args.kwargs["model"], "adverserial/cyberglm")
 
     def test_gateway_replaces_api_key_with_entitlement_before_direct_call(self):
         proof = object()
