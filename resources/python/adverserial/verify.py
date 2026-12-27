@@ -182,6 +182,8 @@ class VerifiedProof:
     # than allowing a plaintext request-body fallback.
     ehbp_key_config: Optional[bytes] = None
     ehbp_public_key_sha256: Optional[str] = None
+    # All models attested by this CVM endpoint (multi-model single-CVM support).
+    attested_models: tuple[str, ...] = ()
 
 
 def _iso(epoch: int) -> str:
@@ -483,6 +485,12 @@ def verify_endpoint(
 
     receipt_digest = canonical_evidence_digest(receipt)
     workload = evidence.get("workload") if isinstance(evidence.get("workload"), dict) else {}
+    raw_attested = claims.get("attested_models")
+    if not isinstance(raw_attested, list):
+        raw_attested = workload.get("attested_models")
+    attested_models = tuple(m for m in (raw_attested or []) if isinstance(m, str) and m)
+    if expected_model_id not in attested_models:
+        attested_models = (expected_model_id, *attested_models)
     return VerifiedProof(
         status="verified",
         model_id=expected_model_id,
@@ -508,4 +516,5 @@ def verify_endpoint(
         hardware_verifier=hardware.verifier,
         ehbp_key_config=ehbp_key_config,
         ehbp_public_key_sha256=ehbp_public_key_sha256,
+        attested_models=attested_models,
     )
