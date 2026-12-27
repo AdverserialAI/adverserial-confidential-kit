@@ -4,12 +4,12 @@
 
 ### Your coding agents. One confidential console.
 
-[![Version](https://img.shields.io/badge/ACK-0.2.15-12b8a6)](package.json)
+[![Version](https://img.shields.io/badge/ACK-0.2.17-12b8a6)](package.json)
 [![Runtime](https://img.shields.io/badge/Node.js-18%2B-43853d)](package.json)
 [![Platform](https://img.shields.io/badge/key_vault-Keychain_%7C_Windows_DPAPI-555)](#requirements)
 [![License](https://img.shields.io/badge/license-proprietary_source--available-6845bd)](LICENSE)
 
-[Website](https://adverserial.ai) · [How confidentiality works](https://adverserial.ai/confidential/) · [Verify a runtime](https://verify.adverserial.ai) · [SDK](https://github.com/AdverserialAI/confidential-sdk) · [Server source](https://github.com/AdverserialAI/attest-proxy) · [Transparency log](https://github.com/AdverserialAI/cyberseek-transparency) · [Security](mailto:security@adverserial.ai)
+[Website](https://adverserial.ai) · [How confidentiality works](https://adverserial.ai/confidential/) · [Verify a runtime](https://verify.adverserial.ai) · [Live 24/7 audit feed](https://verify.adverserial.ai/audit/latest.json) · [SDK](https://github.com/AdverserialAI/confidential-sdk) · [Server source](https://github.com/AdverserialAI/attest-proxy) · [Audit log](https://github.com/AdverserialAI/enclave-audit-log) · [Security](mailto:security@adverserial.ai)
 
 </div>
 
@@ -19,6 +19,15 @@ Adverserial inference. Run it as a colorful interactive console or use ordinary
 shell commands.
 
 ![ACK Confidential Console, version 0.2.3](docs/console-home.png)
+
+**New in 0.2.17:** multi-model single-CVM confidential runtime support across
+`adverserial/cyberglm` (fast default for coding harnesses),
+`adverserial/cyberkimi` (frontier 8× GPU reasoning), and
+`adverserial/cyberseek` (ultra-low-cost chat & lightweight API tasks). Adds
+`ack attestation full` for complete Intel TDX, NVIDIA GPU, KMS root, and
+gateway binding evidence, updates all bundled harness verifiers to enforce
+Sigstore-signed `attested_models`, and pairs with the 24/7 Rekor-signed enclave
+watchdog at `https://verify.adverserial.ai/audit/latest.json`.
 
 **New in 0.2.5:** checks the hardware-verifier dependencies before launching a
 coding session. Pi and Oh My Pi footers expire with the proof and clear their
@@ -171,15 +180,39 @@ Pi-specific `PI_CODING_AGENT_DIR` setting.
 ## Attestation and verification
 
 ```sh
-ack attestation
-ack attestation --json
+ack attestation          # compact verified verdict + Sigstore/Rekor policy status
+ack attestation full     # full Intel TDX, NVIDIA GPU, KMS root & gateway binding evidence
+ack attestation --json   # machine-readable JSON evidence bundle
 ```
 
 The verifier checks pinned receipt keys, fresh endpoint evidence, the expected
-model and policy, independent hardware evidence, and the quote-bound transport
-identity. The gateway verifies the confidential request path and signed final
-inference receipt separately. Failed, stale, unpinned or synthetic evidence is
-not a verified confidential runtime.
+model and signed `attested_models` allow-list, independent hardware evidence,
+and the quote-bound transport identity. The gateway verifies the confidential
+request path and signed final inference receipt separately. Failed, stale,
+unpinned or synthetic evidence is not a verified confidential runtime.
+
+### Continuous 24/7 enclave audit feed
+
+In addition to per-session client verification, Adverserial's continuous
+watchdog independently audits the gateway Intel TDX enclave and all three GPU
+model backends every 15 minutes and publishes a Sigstore/Rekor-signed audit
+ledger:
+
+- Live latest verdict: `https://verify.adverserial.ai/audit/latest.json`
+- Sigstore bundle: `https://verify.adverserial.ai/audit/latest.json.sigstore.json`
+- Append-only chain: `https://verify.adverserial.ai/audit/watchdog-chain.jsonl`
+- Public ledger repo: [AdverserialAI/enclave-audit-log](https://github.com/AdverserialAI/enclave-audit-log)
+
+Verify the latest watchdog verdict offline with `cosign`:
+
+```sh
+curl -sSO https://verify.adverserial.ai/audit/latest.json
+curl -sSO https://verify.adverserial.ai/audit/latest.json.sigstore.json
+cosign verify-blob --bundle latest.json.sigstore.json \
+  --certificate-identity-regexp '^https://github\.com/AdverserialAI/adverserial-enclave-watchdog/\.github/workflows/watchdog\.yml@refs/heads/main$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  latest.json
+```
 
 ### Policy transparency
 
@@ -399,18 +432,27 @@ process environment, so use trusted upstream CLIs and workspace tools.
 
 ## Models and runtime lifecycle
 
+All three production models share a single Intel TDX gateway enclave (`attest-proxy v0.1.0-rc.34`) issuing multi-model signed receipts verified against the Sigstore-logged policy:
+
+| Canonical model ID | Role | Confidential hardware | Best for |
+| --- | --- | --- | --- |
+| `adverserial/cyberglm` | **Default** | Intel TDX + 4× NVIDIA GPU | Fast coding harnesses (`ack code claude`, `codex`, `opencode`, `pi`, `kimi`) |
+| `adverserial/cyberkimi` | Frontier reasoning | Intel TDX + 8× NVIDIA GPU | Deep architecture, complex refactors, long-context multi-step reasoning |
+| `adverserial/cyberseek` | Ultra-low-cost | Intel TDX + 2× NVIDIA GPU | High-volume chat, triage, and lightweight API tasks |
+
 ```sh
 ack models
-ack model adverserial/cyberseek
+ack model adverserial/cyberglm     # fast default for coding harnesses
+ack model adverserial/cyberkimi    # frontier 8x GPU reasoning
+ack model adverserial/cyberseek    # ultra-low-cost chat & lightweight API tasks
 ack upgrade
 ack doctor
 ack status
 ```
 
-Model discovery uses the public registry. Activation requires the matching active
-policy and pinned receipt keys. For the production model, ACK uses the current
-production policy even if a registry entry still points to an older template.
-An unknown model or inactive policy cannot bypass verification.
+Model discovery uses the public registry (`https://verify.adverserial.ai/registry/models.json`).
+Activation requires the matching active policy (`attested_models`) and pinned
+receipt keys. An unknown model or inactive policy cannot bypass verification.
 
 ACK starts a separate loopback gateway for each coding session or swarm. The
 operating system assigns a free port, and ACK passes that address to the selected
