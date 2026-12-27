@@ -61,22 +61,24 @@ test('launches Oh My Pi with the Node-backed bundled verifier', async () => {
   assert.match(selected.args.join(' '), /adverserial-confidential\/adverserial\/cyberseek/);
 });
 
-test('creates and refreshes an isolated managed Kimi model alias', async () => {
+test('creates and refreshes isolated managed Kimi aliases for all 3 confidential models', async () => {
   const home = await mkdtemp(join(tmpdir(), 'ack-kimi-'));
   const kimiHome = join(home, '.kimi-code');
   try {
     await writeFile(join(home, 'preserved.toml'), '');
     const env = { HOME: home, KIMI_CODE_HOME: kimiHome, ADVERSERIAL_GATEWAY_PORT: '8766' };
     const state = { apiKey: 'test-key', model: 'adverserial/cyberseek' };
-    assert.equal(await configureKimi(state, env), 'adverserial_confidential');
+    assert.equal(await configureKimi(state, env), 'adverserial_cyberseek');
     let config = await readFile(join(kimiHome, 'config.toml'), 'utf8');
-    assert.match(config, /\[models\.adverserial_confidential\]/);
+    assert.match(config, /\[models\.adverserial_cyberglm\]/);
+    assert.match(config, /\[models\.adverserial_cyberkimi\]/);
+    assert.match(config, /\[models\.adverserial_cyberseek\]/);
     assert.match(config, /model = "adverserial\/cyberseek"/);
     assert.match(config, /base_url = "http:\/\/127\.0\.0\.1:8766\/v1"/);
-    await configureKimi({ ...state, model: 'lordx64/cyberkimi' }, env);
+    assert.equal(await configureKimi({ ...state, model: 'adverserial/cyberkimi' }, env), 'adverserial_cyberkimi');
     config = await readFile(join(kimiHome, 'config.toml'), 'utf8');
     assert.equal((config.match(/BEGIN ADVERSERIAL CONFIDENTIAL KIT/g) || []).length, 1);
-    assert.match(config, /model = "lordx64\/cyberkimi"/);
+    assert.match(config, /model = "adverserial\/cyberkimi"/);
   } finally {
     await rm(home, { recursive: true, force: true });
   }

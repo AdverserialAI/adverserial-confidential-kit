@@ -18,7 +18,48 @@ MAX_LOCAL_REQUEST_BYTES = 8 * 1024 * 1024
 # estimate ceiling, not an increase to the HTTP body or model context limit.
 MAX_ESTIMATED_INPUT_BOUND = 2 * MAX_LOCAL_REQUEST_BYTES + 4096
 
-CANONICAL_MODELS = frozenset({"adverserial/cyberseek", "adverserial/cyberglm", "adverserial/cyberkimi"})
+CANONICAL_MODEL_CATALOG: tuple[dict[str, Any], ...] = (
+    {
+        "id": "adverserial/cyberglm",
+        "object": "model",
+        "owned_by": "adverserial",
+        "name": "CyberGLM",
+        "description": "Fast default (4x GPU Intel TDX + NVIDIA CC TEE) for coding harnesses.",
+        "context_length": 1048576,
+        "max_output_length": 65536,
+        "input_modalities": ["text"],
+        "output_modalities": ["text"],
+        "supported_endpoints": ["/v1/chat/completions", "/v1/messages", "/v1/responses"],
+        "supported_features": ["tools", "reasoning"],
+    },
+    {
+        "id": "adverserial/cyberkimi",
+        "object": "model",
+        "owned_by": "adverserial",
+        "name": "CyberKimi",
+        "description": "Frontier reasoning (8x GPU Intel TDX + NVIDIA CC TEE).",
+        "context_length": 1048576,
+        "max_output_length": 65536,
+        "input_modalities": ["text"],
+        "output_modalities": ["text"],
+        "supported_endpoints": ["/v1/chat/completions", "/v1/messages", "/v1/responses"],
+        "supported_features": ["tools", "reasoning"],
+    },
+    {
+        "id": "adverserial/cyberseek",
+        "object": "model",
+        "owned_by": "adverserial",
+        "name": "CyberSeek",
+        "description": "Ultra-low-cost (2x GPU Intel TDX + NVIDIA CC TEE) for chat and lightweight API tasks.",
+        "context_length": 1048576,
+        "max_output_length": 65536,
+        "input_modalities": ["text"],
+        "output_modalities": ["text"],
+        "supported_endpoints": ["/v1/chat/completions", "/v1/messages", "/v1/responses"],
+        "supported_features": ["tools", "reasoning"],
+    },
+)
+CANONICAL_MODELS = frozenset(entry["id"] for entry in CANONICAL_MODEL_CATALOG)
 PRIMARY_ATTESTATION_MODEL = "adverserial/cyberseek"
 
 
