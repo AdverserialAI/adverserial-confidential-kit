@@ -18,7 +18,8 @@ MAX_LOCAL_REQUEST_BYTES = 8 * 1024 * 1024
 # estimate ceiling, not an increase to the HTTP body or model context limit.
 MAX_ESTIMATED_INPUT_BOUND = 2 * MAX_LOCAL_REQUEST_BYTES + 4096
 
-CANONICAL_MODELS = frozenset({"adverserial/cyberseek"})
+CANONICAL_MODELS = frozenset({"adverserial/cyberseek", "adverserial/cyberglm", "adverserial/cyberkimi"})
+PRIMARY_ATTESTATION_MODEL = "adverserial/cyberseek"
 
 
 class ConfigError(ValueError):

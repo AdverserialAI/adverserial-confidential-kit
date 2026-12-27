@@ -24,7 +24,7 @@ from adverserial import (
     verify_endpoint,
 )
 
-from .config import CANONICAL_MODELS, Config, ConfigError, load_receipt_keys
+from .config import CANONICAL_MODELS, PRIMARY_ATTESTATION_MODEL, Config, ConfigError, load_receipt_keys
 
 # Accepted by the attested proxy for the optional per-request prefix-cache
 # salt (32-128 characters). Anything else is answered with HTTP 400 by the
@@ -180,7 +180,10 @@ class ProofCache:
     lock: Any = field(default_factory=threading.Lock, repr=False)
 
     def fresh_for(self, model: str) -> bool:
-        return self.proof is not None and self.proof.model_id == model and self.proof.expires_epoch > int(time.time()) + 15
+        if self.proof is None or self.proof.expires_epoch <= int(time.time()) + 15:
+            return False
+        attested = getattr(self.proof, "attested_models", ()) or (self.proof.model_id,)
+        return self.proof.model_id == model or model in attested
 
 
 class Dispatcher:
@@ -244,15 +247,20 @@ class Dispatcher:
             # /v1 suffix for the OpenAI API; compare against the origin.
             parts = urlsplit(self.config.cc_api_url)
             expected_endpoint = f"{parts.scheme}://{parts.netloc}"
+            # Verify the shared multi-model CVM endpoint against its primary policy model,
+            # then enforce fail-closed that `model` is listed in its signed `attested_models`.
             proof = verify_endpoint(
                 self.config.cc_api_url,
-                expected_model_id=model,
+                expected_model_id=PRIMARY_ATTESTATION_MODEL,
                 trusted_receipt_keys=self.pinned_receipt_keys(),
                 issuer=self.config.issuer,
                 audience=self.config.audience,
                 expected_endpoint=expected_endpoint,
                 hardware_verifier=verifier_from_command(self.config.hardware_verifier_command),
             )
+            attested = getattr(proof, "attested_models", ()) or (proof.model_id,)
+            if model != proof.model_id and model not in attested:
+                raise VerificationError(f"model {model!r} is not in the endpoint's signed attested_models")
         except VerificationError as exc:
             raise VerificationFailed(f"Confidential endpoint verification failed: {exc}") from exc
         if proof.dev_mode:

@@ -668,7 +668,8 @@ class VerifiedSession:
             raise VerificationError(
                 "response hash mismatch — the delivered response differs from the attested one"
             )
-        if claims.get("model_id") != model_id or claims.get("model_id") != proof.model_id:
+        attested = getattr(proof, "attested_models", ()) or (proof.model_id,)
+        if claims.get("model_id") != model_id or model_id not in attested:
             raise VerificationError("the per-request receipt model does not match")
         if proof.policy_id is not None and claims.get("policy_id") != proof.policy_id:
             raise VerificationError("the per-request receipt policy does not match")
