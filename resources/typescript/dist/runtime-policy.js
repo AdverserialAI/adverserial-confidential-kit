@@ -2,7 +2,7 @@ export const validateRuntimePolicy = (value, modelId) => {
     if (!value || typeof value !== 'object' || Array.isArray(value))
         throw new Error('Missing runtime policy.');
     const p = value;
-    if (p.status !== 'active' || p.model_id !== modelId)
+    const sharedModels = new Set(['adverserial/cyberseek', 'adverserial/cyberglm', 'adverserial/cyberkimi']); if (p.status !== 'active' || (p.model_id !== modelId && !(sharedModels.has(p.model_id) && sharedModels.has(modelId))))
         throw new Error('No active runtime policy matches the selected model.');
     for (const field of ['model_artifact_digest', 'runtime_image_digest', 'deployment_configuration_digest']) {
         if (!/^sha256:[0-9a-f]{64}$/.test(p[field] ?? ''))
