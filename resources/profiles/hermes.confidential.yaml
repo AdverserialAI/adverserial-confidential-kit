@@ -1,8 +1,22 @@
-# Merge this alias into ~/.hermes/config.yaml, then select it with
-# `/model cyberglm` in Hermes.
-model_aliases:
-  cyberglm:
-    model: lordx64/cyberglm
-    provider: custom
+# Merge into ~/.hermes/config.yaml, then select with `/model` in Hermes.
+model:
+  default: adverserial/cyberglm
+  provider: custom:adverserial-confidential
+providers:
+  adverserial-confidential:
+    name: Adverserial Confidential
     base_url: "http://127.0.0.1:8787/v1"
     key_env: ADVERSERIAL_API_KEY
+    api_mode: chat_completions
+    discover_models: true
+    default_model: adverserial/cyberglm
+    models:
+      adverserial/cyberglm:
+        context_length: 1048576
+        supports_vision: false
+      adverserial/cyberkimi:
+        context_length: 1048576
+        supports_vision: false
+      adverserial/cyberseek:
+        context_length: 1048576
+        supports_vision: false

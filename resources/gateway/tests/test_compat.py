@@ -5,6 +5,52 @@ from adverserial_gateway.core import ClientRequestError
 
 
 class CompatibilityTests(unittest.TestCase):
+    def deferred_request(self):
+        return {
+            "max_tokens": 32,
+            "messages": [{"role": "user", "content": "hello"}],
+            "tools": [{"name": "ToolSearch", "input_schema": {"type": "object"}}] + [
+                {"name": f"mcp_test_{i}", "defer_loading": True, "input_schema": {"type": "object"}}
+                for i in range(100)
+            ],
+        }
+
+    def test_claude_large_deferred_catalog_sends_only_search(self):
+        request = self.deferred_request()
+        chat = anthropic_to_chat(request)
+        self.assertEqual([t["function"]["name"] for t in chat["tools"]], ["ToolSearch"])
+        self.assertEqual(len(request["tools"]), 101)
+
+    def test_claude_search_result_hydrates_exact_referenced_schema(self):
+        request = self.deferred_request()
+        request["messages"] += [
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_search", "name": "ToolSearch", "input": {"query": "test"}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_search", "content": [{"type": "tool_reference", "tool_name": "mcp_test_99"}]}]},
+        ]
+        chat = anthropic_to_chat(request)
+        self.assertEqual([t["function"]["name"] for t in chat["tools"]], ["ToolSearch", "mcp_test_99"])
+        self.assertEqual(chat["messages"][-1], {"role": "tool", "tool_call_id": "search", "content": "Available tool: mcp_test_99"})
+        # Another request has no access to this request's discovered tools.
+        self.assertEqual(len(anthropic_to_chat(self.deferred_request())["tools"]), 1)
+
+    def test_claude_forced_deferred_tool_is_available(self):
+        request = self.deferred_request()
+        request["tool_choice"] = {"type": "tool", "name": "mcp_test_99"}
+        self.assertEqual(len(anthropic_to_chat(request)["tools"]), 2)
+
+    def test_claude_rejects_oversized_active_catalog_without_truncation(self):
+        request = self.deferred_request()
+        for tool in request["tools"]:
+            tool.pop("defer_loading", None)
+        with self.assertRaisesRegex(ClientRequestError, "64 active tools"):
+            anthropic_to_chat(request)
+
+    def test_claude_rejects_reference_outside_current_catalog(self):
+        request = self.deferred_request()
+        request["messages"] = [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_search", "content": [{"type": "tool_reference", "tool_name": "other_session_tool"}]}]}]
+        with self.assertRaisesRegex(ClientRequestError, "absent from this request"):
+            anthropic_to_chat(request)
+
     def test_responses_rejects_invalid_output_limits(self):
         for value in (0, -1, False, True, "20", 1.5):
             with self.subTest(value=value), self.assertRaises(ClientRequestError):
@@ -31,6 +77,27 @@ class CompatibilityTests(unittest.TestCase):
         self.assertEqual(chat["messages"][0]["tool_calls"][0]["id"], "call_1")
         self.assertEqual(chat["messages"][1], {"role": "tool", "tool_call_id": "call_1", "content": "print('ok')"})
         self.assertEqual(chat["tools"][0]["function"]["name"], "read_file")
+
+    def test_anthropic_tool_results_directly_follow_the_tool_call(self):
+        # Claude Code sends a tool_result together with reminder text in one
+        # user message. Strict OpenAI-compatible servers reject a user turn
+        # between an assistant tool_calls message and its tool messages.
+        result = {"type": "tool_result", "tool_use_id": "toolu_call_1", "content": "loaded"}
+        reminder = {"type": "text", "text": "<system-reminder>keep it short</system-reminder>"}
+        for content in ([result, reminder], [reminder, result]):
+            with self.subTest(order=[block["type"] for block in content]):
+                chat = anthropic_to_chat({
+                    "max_tokens": 50,
+                    "tools": [{"name": "skill", "description": "load", "input_schema": {"type": "object"}}],
+                    "messages": [
+                        {"role": "user", "content": "write the report"},
+                        {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_call_1", "name": "skill", "input": {}}]},
+                        {"role": "user", "content": content},
+                    ],
+                })
+                self.assertEqual([message["role"] for message in chat["messages"]], ["user", "assistant", "tool", "user"])
+                self.assertEqual(chat["messages"][2], {"role": "tool", "tool_call_id": "call_1", "content": "loaded"})
+                self.assertEqual(chat["messages"][3]["content"], reminder["text"])
 
     def test_responses_maps_developer_and_text_content(self):
         chat = responses_to_chat({"instructions": "top", "input": [{"role": "developer", "content": [{"type": "input_text", "text": "policy"}]}, {"role": "user", "content": "hi"}], "max_output_tokens": 9})

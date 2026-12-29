@@ -18,6 +18,7 @@
  */
 import { asArrayBuffer, evidenceDigest, fromBase64Url, sha256Digest, toBase64Url } from './canonjson.js';
 import { Identity } from 'ehbp';
+import { validateRuntimePolicy, checkWorkloadPolicy } from './runtime-policy.js';
 const textDecoder = new TextDecoder();
 const ONE_MINUTE_MS = 60_000;
 const asObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -44,8 +45,11 @@ const verifyReceiptSignature = async (receipt, trustedReceiptKeys) => {
     const { header, claims, signingInput, signature } = readCompactJws(receipt);
     const algorithm = asNonEmptyString(header.alg);
     const keyId = asNonEmptyString(header.kid);
-    if (algorithm !== 'ES256' || !keyId || !trustedReceiptKeys[keyId]) {
+    if (algorithm !== 'ES256' || !keyId) {
         throw new Error('The receipt is not signed by a configured ES256 verification key.');
+    }
+    if (!Object.hasOwn(trustedReceiptKeys, keyId)) {
+        throw new Error('The service rotated its keys: the receipt is signed by a key that is not pinned on this machine. Run `ack upgrade` to re-pin the published policy, then start a new coding session.');
     }
     const key = await crypto.subtle.importKey('jwk', trustedReceiptKeys[keyId], { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
     const signatureValid = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, asArrayBuffer(fromBase64Url(signature)), new TextEncoder().encode(signingInput));
@@ -74,6 +78,43 @@ const endpointURL = (raw, label) => {
     }
     return parsed;
 };
+const PRODUCTION_POLICY_URL = 'https://verify.adverserial.ai/policies/production.json';
+// Grace release only: a runtime with no policy-signature verifier (a browser
+// page that did not supply `policyProvider`) still loads the policy over HTTPS
+// and says so. Set to false in the release that enforces policy transparency.
+const ALLOW_UNSIGNED_POLICY_WITHOUT_VERIFIER = true;
+/**
+ * The production policy is used only after its Sigstore bundle has been
+ * checked: signature over the served bytes, transparency-log inclusion, the
+ * publishing workflow identity, and no rollback.
+ *   - `options.policyProvider(url)` does that check when supplied (browser).
+ *   - Under Node the kit's verifier (lib/policy-transparency.mjs) does it.
+ */
+const loadProductionPolicy = async (options, fetchImpl) => {
+    if (options.policyProvider)
+        return options.policyProvider(PRODUCTION_POLICY_URL);
+    if (typeof process !== 'undefined' && process.versions?.node) {
+        // Computed specifier: browser bundlers must not follow it.
+        const specifier = new URL('../../../lib/policy-transparency.mjs', import.meta.url).href;
+        const { fetchSignedPolicy, defaultStateDir, transparencyMode } = await import(specifier);
+        const published = await fetchSignedPolicy({
+            url: PRODUCTION_POLICY_URL,
+            fetchImpl,
+            stateDir: defaultStateDir(process.env),
+            mode: transparencyMode(process.env)
+        });
+        for (const warning of published.warnings)
+            console.warn(`adverserial: ${warning}`);
+        return published.policy;
+    }
+    if (!ALLOW_UNSIGNED_POLICY_WITHOUT_VERIFIER)
+        throw new Error('No policy signature verifier is configured; refusing an unsigned production policy.');
+    console.warn('adverserial: the production policy signature was NOT checked (no verifier in this runtime).');
+    const response = await fetchImpl(PRODUCTION_POLICY_URL, { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(15000) });
+    if (!response.ok)
+        throw new Error('The approved production policy is unavailable.');
+    return response.json();
+};
 /**
  * Verify the attestation of the endpoint behind `baseURL` (e.g.
  * "https://host/v1"). Never rejects: failures return { status: 'failed' }.
@@ -87,6 +128,7 @@ export const verifyEndpoint = async (baseURL, options) => {
         }
         const fetchImpl = options.fetchImpl ?? fetch;
         const clock = options.now ?? Date.now;
+        const nowMs = clock();
         const nonce = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
         const attestationUrl = new URL(options.attestationUrl ?? '/attestation', endpoint);
         if (attestationUrl.protocol !== 'https:' || attestationUrl.origin !== endpoint.origin) {
@@ -109,9 +151,14 @@ export const verifyEndpoint = async (baseURL, options) => {
         if (!evidence || !receipt)
             throw new Error('The attestation response is missing evidence or a receipt.');
         const { claims, keyId } = await verifyReceiptSignature(receipt, options.trustedReceiptKeys);
+        let policy = options.expectedPolicy ? validateRuntimePolicy(options.expectedPolicy, options.expectedModelId) : undefined;
+        if (!policy && endpoint.origin === 'https://api.adverserial.ai') {
+            policy = validateRuntimePolicy(await loadProductionPolicy(options, fetchImpl), options.expectedModelId);
+        }
+        if (policy)
+            checkWorkloadPolicy(policy, evidence, claims, keyId);
         const issuedAt = asEpochSeconds(claims.iat, 'iat');
         const expiresAt = asEpochSeconds(claims.exp, 'exp');
-        const nowMs = clock();
         if (expiresAt * 1000 <= nowMs)
             throw new Error('The verification receipt has expired.');
         if (issuedAt * 1000 > nowMs + ONE_MINUTE_MS) {
@@ -129,7 +176,7 @@ export const verifyEndpoint = async (baseURL, options) => {
         if (asNonEmptyString(claims.verdict) !== 'verified') {
             throw new Error('The verifier did not accept the supplied hardware evidence.');
         }
-        if (asNonEmptyString(claims.model_id) !== options.expectedModelId) {
+        const attestedModels = Array.isArray(claims.attested_models) ? claims.attested_models.filter((m) => typeof m === 'string' && m.length > 0) : []; if (asNonEmptyString(claims.model_id) !== options.expectedModelId && !attestedModels.includes(options.expectedModelId)) {
             throw new Error('The receipt model does not match the selected model.');
         }
         if (asNonEmptyString(claims.endpoint) !== expectedEndpoint) {
@@ -167,7 +214,8 @@ export const verifyEndpoint = async (baseURL, options) => {
             evidence,
             nonce,
             expectedModelId: options.expectedModelId,
-            expectedEndpoint
+            expectedEndpoint,
+            expectedTDXPolicy: policy?.tdx
         });
         if (!hardware || hardware.verified !== true || !asNonEmptyString(hardware.verifier)) {
             throw new Error('The hardware verifier did not accept the attestation evidence.');

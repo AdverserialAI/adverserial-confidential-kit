@@ -9,11 +9,18 @@
  *
  * Uses the SDK's built-in Phala TDX verifier (@phala/dcap-qvl against Intel
  * collateral) and the NVIDIA NRAS detached-EAT bundle verifier (NVIDIA's
- * public JWKS). ADVERSERIAL_MIN_GPU_COUNT overrides the default minimum of 8.
+ * public JWKS). ADVERSERIAL_MIN_GPU_COUNT overrides the default minimum of 8
+ * for non-production endpoints; for https://api.adverserial.ai the minimum and
+ * all TDX measurements come from the published policy.
+ *
+ * The policy is fetched over HTTPS from verify.adverserial.ai and is not
+ * signed. The TDX TCB status must be UpToDate. Not verified here: the
+ * /.well-known/adverserial-key-attestation statement, and any binding between
+ * the NVIDIA evidence nonce and the TDX quote.
  */
-let createPhalaNVIDIAVerifier;
+let createPhalaNVIDIAVerifier, validateRuntimePolicy;
 try {
-  ({ createPhalaNVIDIAVerifier } = await import('./dist/phala.js'));
+  ({ createPhalaNVIDIAVerifier, validateRuntimePolicy } = await import('./dist/index.js'));
 } catch {
   process.stderr.write('ACK hardware-verifier runtime is incomplete. Reinstall ACK with npm install -g github:AdverserialAI/adverserial-confidential-kit. For a linked source checkout, run npm ci in that checkout.\n');
   process.exit(1);
@@ -46,12 +53,28 @@ const minimumGPUCount = Number.parseInt(process.env.ADVERSERIAL_MIN_GPU_COUNT ||
 if (!Number.isInteger(minimumGPUCount) || minimumGPUCount < 1) fail('ADVERSERIAL_MIN_GPU_COUNT must be a positive integer');
 
 try {
-	const verifier = createPhalaNVIDIAVerifier({ minimumGPUCount });
+	let policy;
+  if ((input.expectedEndpoint ?? input.endpoint) === 'https://api.adverserial.ai') {
+    // Signature, transparency-log inclusion, publishing identity and rollback
+    // are checked before the policy is used (lib/policy-transparency.mjs).
+    const { fetchSignedPolicy, defaultStateDir, transparencyMode } = await import('../../lib/policy-transparency.mjs');
+    const published = await fetchSignedPolicy({
+      url: 'https://verify.adverserial.ai/policies/production.json',
+      stateDir: defaultStateDir(process.env),
+      mode: transparencyMode(process.env)
+    });
+    for (const warning of published.warnings) process.stderr.write(`adverserial-hardware-verify: warning: ${warning}\n`);
+    policy = validateRuntimePolicy(published.policy, input.expectedModelId ?? input.model);
+    const w = input.evidence?.workload;
+    if (w?.compose_digest !== policy.deployment_configuration_digest || w?.proxy_version !== policy.proxy_version || w?.model_digest !== policy.model_artifact_digest || input.evidence?.tls_spki_sha256 !== policy.tls_spki_sha256) fail('Hardware evidence workload does not match approved policy');
+  }
+  const verifier = createPhalaNVIDIAVerifier({ minimumGPUCount: policy?.allowed_runtime.minimum_gpu_count ?? minimumGPUCount });
 	const result = await verifier({
 		evidence: input.evidence,
 		nonce: input.nonce,
 		expectedModelId: input.expectedModelId ?? input.model,
-		expectedEndpoint: input.expectedEndpoint ?? input.endpoint
+		expectedEndpoint: input.expectedEndpoint ?? input.endpoint,
+    expectedTDXPolicy: policy?.tdx ?? input.expectedTDXPolicy
 	});
 	if (!result || result.verified !== true) fail('hardware evidence rejected');
 	process.stdout.write(JSON.stringify({
