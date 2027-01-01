@@ -476,6 +476,11 @@ def verify_endpoint(
     try:
         hardware = hardware_verifier(evidence, nonce, expected_model_id, expected_endpoint)
     except Exception as exc:
+        detail = " ".join(str(exc).replace("\r", " ").replace("\n", " ").split()).strip()
+        if len(detail) > 180:
+            detail = detail[:177].rstrip() + "..."
+        if detail:
+            raise VerificationError(f"the independent hardware verifier failed: {detail}") from exc
         raise VerificationError("the independent hardware verifier failed") from exc
     if not isinstance(hardware, HardwareVerification) or not hardware.verified or not hardware.verifier:
         raise VerificationError("the independent hardware verifier did not accept the evidence")
