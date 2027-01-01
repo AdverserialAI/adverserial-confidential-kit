@@ -45,16 +45,19 @@ const quoteReportData = (report) => report.asTd10()?.reportData ?? report.asTd15
  * It does not silently accept NVIDIA evidence; use a composition that checks
  * that signed EAT bundle if your policy requires GPU-confidential proof.
  */
-export const verifyPhalaTDXEvidence = async ({ evidence, nonce, expectedTDXPolicy }, pccsURL) => {
+export const verifyPhalaTDXEvidence = async ({ evidence, nonce, expectedTDXPolicy }, pccsOrOptions) => {
     const quoteHex = nonEmpty(evidence.tdx_quote);
     const tlsSPKI = nonEmpty(evidence.tls_spki_der);
     const receiptJWK = asRecord(evidence.receipt_pubkey_jwk);
     const ehbp = asRecord(evidence.ehbp);
     const ehbpPublic = ehbp ? nonEmpty(ehbp.public_key) : null;
     if (!quoteHex || !tlsSPKI || !receiptJWK || !ehbpPublic) {
-        throw new Error('The evidence is incomplete for Phala TDX report-data verification.');
+        throw new Error('The evidence is incomplete for TDX report-data verification.');
     }
-    const verified = await getCollateralAndVerify(fromHex(quoteHex), pccsURL);
+    const pccsURL = typeof pccsOrOptions === 'string' ? pccsOrOptions : pccsOrOptions?.pccsURL;
+    const verifyQuote = typeof pccsOrOptions === 'object' && pccsOrOptions !== null ? pccsOrOptions.verifyQuote : undefined;
+    const quoteBytes = fromHex(quoteHex);
+    const verified = verifyQuote ? await verifyQuote(quoteBytes) : await getCollateralAndVerify(quoteBytes, pccsURL);
     if (verified.status !== 'UpToDate') {
         throw new Error(`Intel TDX verification did not reach UpToDate status: ${verified.status}.`);
     }
@@ -83,7 +86,7 @@ export const verifyPhalaTDXEvidence = async ({ evidence, nonce, expectedTDXPolic
  * a complete confidential-GPU proof.
  */
 export const createPhalaNVIDIAVerifier = (options) => async (input) => {
-    const tdx = await verifyPhalaTDXEvidence(input, options.pccsURL);
+    const tdx = await verifyPhalaTDXEvidence(input, { pccsURL: options.pccsURL, verifyQuote: options.verifyQuote });
     const gpu = await verifyNVIDIAEvidence(input.evidence, {
         minimumGPUCount: options.minimumGPUCount,
         maxAgeMs: options.maxGPUEvidenceAgeMs,

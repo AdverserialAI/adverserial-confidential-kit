@@ -16,7 +16,10 @@ import type { HardwareEvidenceVerifier } from './verify.js';
  * It does not silently accept NVIDIA evidence; use a composition that checks
  * that signed EAT bundle if your policy requires GPU-confidential proof.
  */
-export declare const verifyPhalaTDXEvidence: ({ evidence, nonce, expectedTDXPolicy }: Parameters<HardwareEvidenceVerifier>[0], pccsURL?: string) => Promise<{
+export declare const verifyPhalaTDXEvidence: ({ evidence, nonce, expectedTDXPolicy }: Parameters<HardwareEvidenceVerifier>[0], pccsOrOptions?: string | {
+    pccsURL?: string;
+    verifyQuote?: (quoteBytes: Uint8Array) => Promise<any>;
+}) => Promise<{
     verified: boolean;
     verifier: string;
     tee: string;
@@ -32,4 +35,5 @@ export declare const createPhalaNVIDIAVerifier: (options: {
     maxGPUEvidenceAgeMs?: number;
     fetchImpl?: typeof fetch;
     pccsURL?: string;
+    verifyQuote?: (quoteBytes: Uint8Array) => Promise<any>;
 }) => HardwareEvidenceVerifier;

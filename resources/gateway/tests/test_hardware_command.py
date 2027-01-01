@@ -24,3 +24,30 @@ class HardwareCommandTests(unittest.TestCase):
             with patch.dict(os.environ, {'ADVERSERIAL_NODE_EXECUTABLE': 'node'}):
                 with self.assertRaisesRegex(RuntimeError, 'absolute Node executable'):
                     verifier_from_command(str(script))({}, 'test-nonce', 'test-model', None)
+
+    def test_javascript_adapter_preserves_sanitized_stderr_and_timeout_reason(self):
+        node = shutil.which('node')
+        self.assertIsNotNone(node)
+        with tempfile.TemporaryDirectory() as home:
+            failing = Path(home) / 'fail.mjs'
+            failing.write_text(
+                "process.stderr.write('adverserial-hardware-verify: warning: warn mode\\n');\n"
+                "process.stderr.write('Failed to fetch https://pccs.phala.network/tdx: 503 Bearer secret123\\n');\n"
+                "process.exit(1);\n"
+            )
+            with patch.dict(os.environ, {'ADVERSERIAL_NODE_EXECUTABLE': node}):
+                with self.assertRaises(RuntimeError) as ctx:
+                    verifier_from_command(str(failing))({}, 'test-nonce', 'test-model', None)
+            msg = str(ctx.exception)
+            self.assertIn('TDX collateral endpoint', msg)
+            self.assertIn('503', msg)
+            self.assertNotIn('phala', msg.lower())
+            self.assertNotIn('secret123', msg)
+            self.assertNotIn('warning:', msg)
+
+            timeout_script = Path(home) / 'slow.mjs'
+            timeout_script.write_text("setTimeout(() => {}, 10_000);\n")
+            with patch.dict(os.environ, {'ADVERSERIAL_NODE_EXECUTABLE': node}), \
+                 patch('adverserial_gateway.hardware._VERIFIER_TIMEOUT_SECONDS', 0.2):
+                with self.assertRaisesRegex(RuntimeError, 'timed out fetching attestation collateral'):
+                    verifier_from_command(str(timeout_script))({}, 'test-nonce', 'test-model', None)
